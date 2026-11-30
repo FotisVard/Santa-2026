@@ -1,0 +1,3 @@
+# Core solver uses only the Python standard library.
+# Optional: a shorter mix of recipes when several searches are combined.
+ortools>=9.10
