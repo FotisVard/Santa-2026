@@ -1,4 +1,3 @@
-from elf.improve.recombine import recombine
-from elf.improve.ruin import ruin
+from elf.improve.recombine import recombine, ruin
 
 __all__ = ["recombine", "ruin"]

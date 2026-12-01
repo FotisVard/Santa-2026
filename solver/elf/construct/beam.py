@@ -7,7 +7,7 @@ import random
 from elf.construct.backward import binary_length
 from elf.construct.exact import apply_plan, candidate_plans, cover_target
 from elf.model import Dag, Puzzle, Sketch
-from elf.structure.atoms import shared_numbers
+from elf.structure.route import shared_numbers
 
 
 

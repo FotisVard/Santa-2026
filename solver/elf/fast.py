@@ -19,6 +19,7 @@ def _library_path() -> Path:
 
 
 def load():
+    """Open the compiled search. A missing or unloadable DLL is not an error: Python searches instead."""
     global _LIBRARY, _TRIED
     if _TRIED:
         return _LIBRARY
@@ -26,7 +27,12 @@ def load():
     path = _library_path()
     if not path.exists():
         return None
-    library = ctypes.CDLL(str(path))
+    try:
+        library = ctypes.CDLL(str(path))
+    except OSError:
+        library = _load_from_ascii_copy(path)
+        if library is None:
+            return None
     library.elf_compute.argtypes = [
         ctypes.c_char,
         ctypes.c_int64,
@@ -52,6 +58,24 @@ def load():
     library.elf_plan_forward.restype = ctypes.c_int
     _LIBRARY = library
     return library
+
+
+def _load_from_ascii_copy(path: Path):
+    """Windows refuses some DLLs when a folder name is not English, for example Desktop\\ΑΠΘ."""
+    import shutil
+    import tempfile
+
+    try:
+        str(path).encode("ascii")
+        return None
+    except UnicodeEncodeError:
+        pass
+    try:
+        temp = Path(tempfile.gettempdir()) / path.name
+        shutil.copyfile(path, temp)
+        return ctypes.CDLL(str(temp))
+    except OSError:
+        return None
 
 
 def available() -> bool:

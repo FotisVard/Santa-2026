@@ -4,13 +4,12 @@ from __future__ import annotations
 
 import random
 
-from elf.construct.baseline import baseline_dag
+from elf.improve.recombine import recombine, ruin
 from elf.construct.beam import beam_search
 from elf.construct.closure import dag_from_exhaustive
 from elf.improve.recombine import recombine
-from elf.improve.ruin import ruin
 from elf.model import Dag, Program, Puzzle, SolveResult
-from elf.schedule.allocate import AllocationError, allocate
+from elf.schedule.allocate import AllocationError, place
 from elf.structure.route import build_sketch
 from elf.verify import verify
 
@@ -36,6 +35,7 @@ def solve_one(
     seed: int = 0,
     use_ruin: bool = True,
     use_recombine: bool = True,
+    budget_seconds: float | None = None,
 ) -> SolveResult:
     sketch = build_sketch(puzzle)
     dags: list[Dag] = []
@@ -44,7 +44,7 @@ def solve_one(
         rng = random.Random(seed + restart * 17)
         dag = beam_search(puzzle, sketch, width=beam_width, rng=rng, mode=mode)
         if use_ruin:
-            dag = ruin(puzzle, dag, rng)
+            dag = ruin(puzzle, dag, rng, sketch.route)
         dags.append(dag)
     if sketch.route == "tiny" or puzzle.value_limit <= 300:
         small = dag_from_exhaustive(puzzle)
