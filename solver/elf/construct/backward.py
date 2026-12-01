@@ -17,10 +17,13 @@ def binary_length(target: int, have: set[int]) -> int:
 
 def plan_binary(have: set[int], target: int, limit: int) -> Plan | None:
     """Double-and-add, the method that always works when the target fits under the ceiling."""
+    from elf.fast import plan_binary as compiled_binary
+
+    compiled = compiled_binary(have, target, limit)
+    if compiled is not False:
+        return compiled
     if target in have:
         return []
-    if target <= 0 or target > limit:
-        return None
     plan: Plan = []
     owned = set(have)
     if 1 not in owned:
@@ -56,6 +59,11 @@ def plan_binary(have: set[int], target: int, limit: int) -> Plan | None:
 
 def plan_factor(have: set[int], target: int, limit: int, depth: int = 2) -> Plan | None:
     """target = quotient * factor, with the quotient built the same way, if that is shorter."""
+    from elf.fast import plan_factor as compiled_factor
+
+    compiled = compiled_factor(have, target, limit, depth)
+    if compiled is not False:
+        return compiled
     if target in have:
         return []
     best = plan_binary(have, target, limit)

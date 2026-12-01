@@ -56,27 +56,37 @@ def run_all(
         with ProcessPoolExecutor(max_workers=workers) as pool:
             solved = list(pool.map(_solve_job, jobs))
 
-    rows = []
-    programs = []
+    rows: list[dict[str, object]] = []
+    programs: list[Program] = []
     for item in solved:
-        puzzle = by_id[item["id"]]
-        program = Program(item["id"], [Instruction.from_list(step) for step in item["instructions"]])
+        puzzle = by_id[str(item["id"])]
+        raw_steps = item["instructions"]
+        if not isinstance(raw_steps, list):
+            raise RuntimeError(f"{puzzle.id}: the solver did not return instructions")
+        program = Program(puzzle.id, [Instruction.from_list(step) for step in raw_steps])
         remember(store, puzzle, program)
         saved = load_saved(store, puzzle.id)
-        assert saved is not None
+        if saved is None:
+            raise RuntimeError(f"{puzzle.id}: the program was not legal, so it was not saved")
         programs.append(saved)
         row = summarize(puzzle, saved)
         row["route"] = item["route"]
         row["seconds"] = item["seconds"]
         rows.append(row)
+        length = row["length"]
+        floor = row["floor"]
+        ratio = row["ratio"]
+        seconds = row["seconds"]
+        if not isinstance(length, int) or not isinstance(floor, int) or not isinstance(ratio, (int, float)) or not isinstance(seconds, (int, float)):
+            raise RuntimeError(f"{puzzle.id}: the score line was incomplete")
         print(
-            f"{row['id']}  {row['length']} instr  "
-            f"floor {row['floor']}  ratio {row['ratio']:.2f}  "
-            f"route {row['route']}  {row['seconds']:.1f}s"
+            f"{row['id']}  {length} instr  "
+            f"floor {floor}  ratio {float(ratio):.2f}  "
+            f"route {row['route']}  {float(seconds):.1f}s"
         )
     write_submission(programs, out_path)
-    total = sum(row["length"] for row in rows)
-    elapsed = sum(row["seconds"] for row in rows)
+    total = sum(int(row["length"]) for row in rows)
+    elapsed = sum(float(row["seconds"]) for row in rows)
     print(f"puzzles {len(rows)}  total {total}  cpu {elapsed:.1f}s  wrote {out_path}")
     return rows
 

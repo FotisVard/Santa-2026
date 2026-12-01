@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import random
+import time
 
-from elf.improve.recombine import recombine, ruin
+from elf.construct.backward import baseline_dag
 from elf.construct.beam import beam_search
 from elf.construct.closure import dag_from_exhaustive
-from elf.improve.recombine import recombine
-from elf.model import Dag, Program, Puzzle, SolveResult
+from elf.improve.recombine import recombine, ruin
+from elf.model import Dag, Puzzle, SolveResult
 from elf.schedule.allocate import AllocationError, place
 from elf.structure.route import build_sketch
 from elf.verify import verify
@@ -16,16 +17,17 @@ from elf.verify import verify
 _MODES = ("greedy", "smooth", "cluster", "sorted", "reverse", "shuffle")
 
 
-def _realize(puzzle: Puzzle, dag: Dag) -> tuple[Program, int] | None:
+def realize(puzzle: Puzzle, dag: Dag):
+    """Place a recipe into registers. Raises if it will not fit or the checker rejects it."""
+    return place(puzzle, dag)
+
+
+def _realize(puzzle: Puzzle, dag: Dag):
     try:
-        instructions = allocate(dag, puzzle.registers)
-    except AllocationError:
+        program = place(puzzle, dag)
+    except (AllocationError, ValueError):
         return None
-    program = Program(puzzle.id, instructions)
-    report = verify(puzzle, program)
-    if not report.ok:
-        return None
-    return program, len(instructions)
+    return program, len(program)
 
 
 def solve_one(
@@ -38,20 +40,28 @@ def solve_one(
     budget_seconds: float | None = None,
 ) -> SolveResult:
     sketch = build_sketch(puzzle)
+    deadline = None if budget_seconds is None else time.perf_counter() + budget_seconds
     dags: list[Dag] = []
     for restart in range(max(1, restarts)):
+        if deadline is not None and dags and time.perf_counter() >= deadline:
+            break
         mode = _MODES[restart % len(_MODES)]
         rng = random.Random(seed + restart * 17)
         dag = beam_search(puzzle, sketch, width=beam_width, rng=rng, mode=mode)
-        if use_ruin:
+        if use_ruin and (deadline is None or time.perf_counter() < deadline):
             dag = ruin(puzzle, dag, rng, sketch.route)
         dags.append(dag)
     if sketch.route == "tiny" or puzzle.value_limit <= 300:
-        small = dag_from_exhaustive(puzzle)
-        if small is not None:
-            dags.append(small)
-    chosen = recombine(puzzle, dags) if use_recombine else dags[0]
-    pool = [chosen, *dags, baseline_dag(puzzle)]
+        if deadline is None or time.perf_counter() < deadline:
+            small = dag_from_exhaustive(puzzle)
+            if small is not None:
+                dags.append(small)
+    chosen = recombine(puzzle, dags) if use_recombine and dags else None
+    pool: list[Dag] = []
+    if chosen is not None:
+        pool.append(chosen)
+    pool.extend(dags)
+    pool.append(baseline_dag(puzzle))
 
     best_program = None
     best_length = None
