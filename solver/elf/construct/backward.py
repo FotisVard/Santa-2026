@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-from elf.model import Plan, compute
-
+from elf.model import Dag, Plan, Puzzle, compute
 
 def binary_length(target: int, have: set[int]) -> int:
     if target in have:
@@ -77,3 +76,16 @@ def plan_factor(have: set[int], target: int, limit: int, depth: int = 2) -> Plan
             best = plan
             best_len = len(plan)
     return best
+
+def baseline_dag(puzzle: Puzzle) -> Dag:
+    """Backup recipe: make 1, then double-and-add every missing target. Always legal when the targets fit."""
+    dag = Dag.from_seeds(puzzle.starting_values)
+    missing = sorted(set(puzzle.targets) - set(dag.values))
+    for target in missing:
+        if target in dag:
+            continue
+        plan = plan_binary(set(dag.values), target, puzzle.value_limit)
+        if plan is None:
+            raise ValueError(f"{puzzle.id}: binary method cannot build {target}")
+        dag.apply_plan(plan, puzzle.value_limit)
+    return dag

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from elf.model import OPS, Instruction, Program, Puzzle, Report
+from elf.structure.route import headroom
 
 MAX_INSTRUCTIONS = 4096
 MAX_CELL_BYTES = 131_072
@@ -82,3 +83,19 @@ def verify(puzzle: Puzzle, program: Program | list[Instruction]) -> Report:
     if missing:
         return Report(False, len(steps), missing, error=f"missing {missing[:8]}")
     return Report(True, len(steps))
+
+def summarize(puzzle: Puzzle, program: Program) -> dict[str, object]:
+    """One line of score: length, floor, and how far above the floor."""
+    report = verify(puzzle, program)
+    floor = puzzle.floor
+    length = report.length
+    return {
+        "id": puzzle.id,
+        "ok": report.ok,
+        "length": length,
+        "floor": floor,
+        "ratio": (length / floor) if floor else 0.0,
+        "helpers": max(0, length - floor),
+        "headroom": headroom(puzzle),
+        "error": report.error,
+    }

@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from elf.model import Dag, Instruction
-from elf.verify import MAX_INSTRUCTIONS
+from elf.model import Dag, Instruction, Program, Puzzle
+from elf.verify import MAX_INSTRUCTIONS, verify
 
 
 class AllocationError(RuntimeError):
@@ -163,3 +163,20 @@ def allocate(dag: Dag, n_regs: int = 48) -> list[Instruction]:
     if any(target_recipe is None for target_recipe in dag.recipe[dag.n_seeds :]):
         raise AllocationError("non-seed node is missing a recipe")
     return _Allocator(dag, n_regs).run()
+
+def place(puzzle: Puzzle, dag: Dag) -> Program:
+    """The only door from a recipe to a program: assign registers, then check the rules."""
+    instructions = allocate(dag, puzzle.registers)
+    program = Program(puzzle.id, instructions)
+    report = verify(puzzle, program)
+    if not report.ok:
+        raise ValueError(report.error or "checker rejected the program")
+    return program
+
+
+def placed_length(puzzle: Puzzle, dag: Dag) -> int | None:
+    """How many instructions this recipe becomes, or None if it cannot be placed."""
+    try:
+        return len(place(puzzle, dag))
+    except (AllocationError, ValueError):
+        return None

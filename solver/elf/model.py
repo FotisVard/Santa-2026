@@ -152,6 +152,19 @@ class Dag:
         self._index[value] = len(self.values) - 1
         return self._index[value]
 
+    def apply_plan(self, plan: Plan, limit: int) -> "Dag":
+        """Append a finished plan. This is math only: it does not touch registers."""
+        for value, op, left, right in plan:
+            if value in self:
+                continue
+            if left not in self or right not in self:
+                raise ValueError(f"plan uses {left} or {right} before it exists")
+            got = compute(op, self.values[self.index_of(left)], self.values[self.index_of(right)], limit)
+            if got != value:
+                raise ValueError(f"plan claimed {left} {op} {right} = {value}, got {got}")
+            self.add(value, op, self.index_of(left), self.index_of(right))
+        return self
+
 
 @dataclass(frozen=True)
 class Sketch:

@@ -1,84 +1,74 @@
-"""Replay a program under the competition rules. One failure rejects it."""
+"""Read puzzle files and write a submission CSV."""
 
 from __future__ import annotations
 
-from elf.model import OPS, Instruction, Program, Puzzle, Report
+import csv
+import json
+from pathlib import Path
 
-MAX_INSTRUCTIONS = 4096
-MAX_CELL_BYTES = 131_072
+from elf.model import Instruction, Program, Puzzle
+from elf.verify import MAX_CELL_BYTES
 
 
-def verify(puzzle: Puzzle, program: Program | list[Instruction]) -> Report:
-    if isinstance(program, Program):
-        if program.puzzle_id != puzzle.id:
-            return Report(False, len(program), error="puzzle id does not match program")
-        steps = program.instructions
-    else:
-        steps = list(program)
+def _parse_json_list(cell: str | list) -> list:
+    if isinstance(cell, list):
+        return cell
+    return json.loads(cell)
 
-    if len(steps) > MAX_INSTRUCTIONS:
-        return Report(
-            False,
-            len(steps),
-            error=f"more than {MAX_INSTRUCTIONS} instructions",
-        )
 
-    registers: list[int | None] = [None] * puzzle.registers
-    for index, value in enumerate(puzzle.starting_values):
-        registers[index] = value
+def _optional_int(row: dict, key: str) -> int | None:
+    raw = row.get(key)
+    if raw is None or raw == "":
+        return None
+    return int(raw)
 
-    wanted = set(puzzle.targets)
-    covered = {value for value in puzzle.starting_values if value in wanted}
 
-    for step_number, step in enumerate(steps, start=1):
-        if step.op not in OPS:
-            return Report(False, len(steps), error=f"step {step_number}: bad operator {step.op}")
-        for name, reg in (("i", step.i), ("j", step.j), ("d", step.d)):
-            if not 0 <= reg < puzzle.registers:
-                return Report(
-                    False,
-                    len(steps),
-                    error=f"step {step_number}: register {name}={reg} out of range",
+def load_puzzles(path: str | Path) -> list[Puzzle]:
+    puzzles: list[Puzzle] = []
+    with open(path, newline="", encoding="utf-8") as handle:
+        reader = csv.DictReader(handle)
+        for row in reader:
+            puzzles.append(
+                Puzzle(
+                    id=row["id"],
+                    starting_values=tuple(int(v) for v in _parse_json_list(row["starting_values"])),
+                    targets=tuple(int(v) for v in _parse_json_list(row["targets"])),
+                    value_limit=int(row["value_limit"]),
+                    registers=int(row.get("registers") or 48),
+                    family=row.get("family") or None,
+                    design_tier=row.get("design_tier") or None,
+                    lower_bound=_optional_int(row, "lower_bound"),
                 )
-        left = registers[step.i]
-        right = registers[step.j]
-        if left is None or right is None:
-            return Report(
-                False,
-                len(steps),
-                error=f"step {step_number}: read an empty register",
             )
-        if step.op == "+":
-            result = left + right
-        elif step.op == "-":
-            if left <= right:
-                return Report(
-                    False,
-                    len(steps),
-                    error=f"step {step_number}: subtraction {left}-{right} is not positive",
-                )
-            result = left - right
-        elif step.op == "*":
-            result = left * right
-        else:
-            if right == 0 or left % right != 0:
-                return Report(
-                    False,
-                    len(steps),
-                    error=f"step {step_number}: division {left}/{right} is not exact",
-                )
-            result = left // right
-        if result <= 0 or result > puzzle.value_limit:
-            return Report(
-                False,
-                len(steps),
-                error=f"step {step_number}: result {result} outside 1..{puzzle.value_limit}",
-            )
-        registers[step.d] = result
-        if result in wanted:
-            covered.add(result)
+    return puzzles
 
-    missing = tuple(sorted(wanted - covered))
-    if missing:
-        return Report(False, len(steps), missing, error=f"missing {missing[:8]}")
-    return Report(True, len(steps))
+
+def program_json(program: Program) -> str:
+    payload = program.as_jsonable()
+    text = json.dumps(payload, separators=(",", ":"))
+    size = len(text.encode("utf-8"))
+    if size > MAX_CELL_BYTES:
+        raise ValueError(f"{program.puzzle_id}: program cell is {size} bytes, limit is {MAX_CELL_BYTES}")
+    return text
+
+
+def write_submission(programs: list[Program], path: str | Path) -> None:
+    destination = Path(path)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    ordered = sorted(programs, key=lambda program: program.puzzle_id)
+    with destination.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(["id", "program"])
+        for program in ordered:
+            writer.writerow([program.puzzle_id, program_json(program)])
+
+
+def load_submission(path: str | Path) -> dict[str, Program]:
+    found: dict[str, Program] = {}
+    with open(path, newline="", encoding="utf-8") as handle:
+        reader = csv.DictReader(handle)
+        for row in reader:
+            raw = json.loads(row["program"])
+            steps = [Instruction.from_list(item) for item in raw]
+            found[row["id"]] = Program(row["id"], steps)
+    return found
