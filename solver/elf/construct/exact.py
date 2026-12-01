@@ -90,3 +90,4 @@ def cover_target(
     if target not in dag:
         raise ValueError(f"plan did not produce {target}")
     return dag
+
