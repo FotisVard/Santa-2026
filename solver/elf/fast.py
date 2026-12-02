@@ -1,138 +1,70 @@
-"""Load the compiled search, if cpp/build.py has been run. Otherwise the pure Python search is used."""
+"""Load cpp/plan.dll and nothing else."""
 
 from __future__ import annotations
 
 import ctypes
-import sys
 from pathlib import Path
 
-from elf.model import Plan
-
-_MAX_STEPS = 4096
-_LIBRARY = None
-_TRIED = False
+_lib = None
+ROOT = Path(__file__).resolve().parents[1]
+DLL = ROOT / "cpp" / "plan.dll"
 
 
-def _library_path() -> Path:
-    name = "elf_fast.dll" if sys.platform == "win32" else "libelf_fast.dylib" if sys.platform == "darwin" else "libelf_fast.so"
-    return Path(__file__).resolve().parents[1] / "cpp" / name
+class PlanStep(ctypes.Structure):
+    """Same memory layout as PlanStep in plan.cpp. One instruction."""
+    _fields_ = [
+        ("value", ctypes.c_int64),
+        ("op", ctypes.c_char),
+        ("left", ctypes.c_int64),
+        ("right", ctypes.c_int64),
+    ]
 
 
 def load():
-    """Open the compiled search. A missing or unloadable DLL is not an error: Python searches instead."""
-    global _LIBRARY, _TRIED
-    if _TRIED:
-        return _LIBRARY
-    _TRIED = True
-    path = _library_path()
-    if not path.exists():
-        return None
+    """Open plan.dll once. Fail if it is missing or is not version 3."""
+    global _lib
+    if _lib is not None:
+        return _lib
+    if not DLL.exists():
+        raise FileNotFoundError(
+            f"missing {DLL}\n"
+            "g++ -O3 -std=c++17 -shared -static -o cpp/plan.dll cpp/plan.cpp"
+        )
+    _lib = ctypes.CDLL(str(DLL))
     try:
-        library = ctypes.CDLL(str(path))
-    except OSError:
-        library = _load_from_ascii_copy(path)
-        if library is None:
-            return None
-    library.elf_compute.argtypes = [
-        ctypes.c_char,
-        ctypes.c_int64,
-        ctypes.c_int64,
-        ctypes.c_int64,
-        ctypes.POINTER(ctypes.c_int64),
-    ]
-    library.elf_compute.restype = ctypes.c_int
-    library.elf_plan_forward.argtypes = [
+        version_fn = _lib.elf_version
+    except AttributeError as exc:
+        raise RuntimeError(f"{DLL} has no elf_version. Recompile plan.cpp.") from exc
+    version_fn.restype = ctypes.c_int
+    version = version_fn()
+    if version != 3:
+        raise RuntimeError(f"{DLL} is version {version}, expected 3. Recompile plan.cpp.")
+    _lib.elf_plan.argtypes = [
         ctypes.POINTER(ctypes.c_int64),
         ctypes.c_int,
         ctypes.c_int64,
         ctypes.c_int64,
-        ctypes.c_int,
-        ctypes.c_int,
-        ctypes.c_int,
-        ctypes.POINTER(ctypes.c_int64),
-        ctypes.POINTER(ctypes.c_char),
-        ctypes.POINTER(ctypes.c_int64),
-        ctypes.POINTER(ctypes.c_int64),
+        ctypes.POINTER(PlanStep),
         ctypes.c_int,
     ]
-    library.elf_plan_forward.restype = ctypes.c_int
-    _LIBRARY = library
-    return library
+    _lib.elf_plan.restype = ctypes.c_int
+    print(f"using {DLL} version {version}", flush=True)
+    return _lib
 
 
-def _load_from_ascii_copy(path: Path):
-    """Windows refuses some DLLs when a folder name is not English, for example Desktop\\ΑΠΘ."""
-    import shutil
-    import tempfile
-
-    try:
-        str(path).encode("ascii")
-        return None
-    except UnicodeEncodeError:
-        pass
-    try:
-        temp = Path(tempfile.gettempdir()) / path.name
-        shutil.copyfile(path, temp)
-        return ctypes.CDLL(str(temp))
-    except OSError:
-        return None
-
-
-def available() -> bool:
-    return load() is not None
-
-
-def compute(op: str, a: int, b: int, limit: int) -> int | None:
-    library = load()
-    if library is None:
-        return None
-    out = ctypes.c_int64()
-    ok = library.elf_compute(op.encode("ascii"), a, b, limit, ctypes.byref(out))
-    if not ok:
-        return None
-    return int(out.value)
-
-
-def plan_forward(
-    have: set[int],
-    target: int,
-    limit: int,
-    depth: int,
-    keep: int,
-    partner_cap: int,
-) -> Plan | None | bool:
-    """A plan, None when no plan exists, or False when the library is missing or the buffer was too small."""
-    library = load()
-    if library is None or limit > 2**63 - 1 or any(value > 2**63 - 1 for value in have) or target > 2**63 - 1:
-        return False
-    raw = [value for value in have if value > 0]
-    have_buffer = (ctypes.c_int64 * len(raw))(*raw)
-    values = (ctypes.c_int64 * _MAX_STEPS)()
-    ops = (ctypes.c_char * _MAX_STEPS)()
-    lefts = (ctypes.c_int64 * _MAX_STEPS)()
-    rights = (ctypes.c_int64 * _MAX_STEPS)()
-    count = library.elf_plan_forward(
-        have_buffer,
-        len(raw),
-        target,
-        limit,
-        depth,
-        keep,
-        partner_cap,
-        values,
-        ops,
-        lefts,
-        rights,
-        _MAX_STEPS,
-    )
-    if count == -2:
-        return False
-    if count < 0:
-        return None
-    plan: Plan = []
-    for index in range(count):
-        op = ops[index]
-        if isinstance(op, bytes):
-            op = op.decode("ascii")
-        plan.append((int(values[index]), op, int(lefts[index]), int(rights[index])))
-    return plan
+def plan(have: set[int], target: int, limit: int) -> list:
+    """Ask C++ for the steps that create `target` from `have`."""
+    lib = load()
+    have_list = [v for v in have if v > 0]
+    if not have_list:
+        return []
+    n = len(have_list)
+    arr = (ctypes.c_int64 * n)(*have_list)
+    out = (PlanStep * 256)()
+    steps = lib.elf_plan(arr, n, ctypes.c_int64(target), ctypes.c_int64(limit), out, 256)
+    if steps <= 0:
+        return []
+    return [
+        (int(out[i].value), out[i].op.decode("ascii"), int(out[i].left), int(out[i].right))
+        for i in range(steps)
+    ]

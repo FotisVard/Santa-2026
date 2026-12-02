@@ -65,7 +65,6 @@ class Puzzle:
 
     @property
     def floor(self) -> int:
-        """One new number per instruction, so this many instructions is the minimum."""
         if self.lower_bound is not None:
             return self.lower_bound
         return len(set(self.targets) - self.seed_set)
@@ -78,114 +77,58 @@ class Instruction:
     j: int
     d: int
 
-    def as_list(self) -> list:
-        return [self.op, self.i, self.j, self.d]
-
-    @classmethod
-    def from_list(cls, raw: list) -> "Instruction":
-        op, i, j, d = raw
-        return cls(str(op), int(i), int(j), int(d))
-
 
 @dataclass
 class Program:
     puzzle_id: str
-    instructions: list[Instruction]
+    instructions: list[Instruction] = field(default_factory=list)
 
     def __len__(self) -> int:
         return len(self.instructions)
 
-    def as_jsonable(self) -> list:
-        return [step.as_list() for step in self.instructions]
-
-
-# A plan step is (new value, op, left value, right value).
-Plan = list[tuple[int, str, int, int]]
-
 
 @dataclass
-class Dag:
-    """Each number is either a seed or the result of one operation on two earlier numbers."""
-
-    values: list[int]
-    recipe: list[Optional[tuple[str, int, int]]]
-    _index: dict[int, int] = field(init=False, repr=False)
-
-    def __post_init__(self) -> None:
-        if len(self.values) != len(self.recipe):
-            raise ValueError("every dag value needs a recipe slot")
-        self._index = {}
-        for i, value in enumerate(self.values):
-            self._index.setdefault(value, i)
-
-    @classmethod
-    def from_seeds(cls, seeds: Iterable[int]) -> "Dag":
-        values = [int(v) for v in seeds]
-        if not values:
-            raise ValueError("dag needs a seed")
-        return cls(values, [None] * len(values))
-
-    def copy(self) -> "Dag":
-        return Dag(list(self.values), list(self.recipe))
-
-    @property
-    def n_seeds(self) -> int:
-        count = 0
-        for recipe in self.recipe:
-            if recipe is not None:
-                break
-            count += 1
-        return count
-
-    def __contains__(self, value: int) -> bool:
-        return value in self._index
-
-    def index_of(self, value: int) -> int:
-        return self._index[value]
-
-    def add(self, value: int, op: str, left: int, right: int) -> int:
-        existing = self._index.get(value)
-        if existing is not None:
-            return existing
-        self.values.append(value)
-        self.recipe.append((op, left, right))
-        self._index[value] = len(self.values) - 1
-        return self._index[value]
-
-    def apply_plan(self, plan: Plan, limit: int) -> "Dag":
-        """Append a finished plan. This is math only: it does not touch registers."""
-        for value, op, left, right in plan:
-            if value in self:
-                continue
-            if left not in self or right not in self:
-                raise ValueError(f"plan uses {left} or {right} before it exists")
-            got = compute(op, self.values[self.index_of(left)], self.values[self.index_of(right)], limit)
-            if got != value:
-                raise ValueError(f"plan claimed {left} {op} {right} = {value}, got {got}")
-            self.add(value, op, self.index_of(left), self.index_of(right))
-        return self
-
-
-@dataclass(frozen=True)
-class Sketch:
-    headroom: float
-    route: str
-    atoms: tuple[int, ...]
-    clusters: tuple[tuple[int, ...], ...]
-    gcd_all: int
-
-
-@dataclass(frozen=True)
 class Report:
     ok: bool
     length: int
     missing: tuple[int, ...] = ()
-    error: Optional[str] = None
+    error: str = ""
 
 
-@dataclass(frozen=True)
-class SolveResult:
-    program: Program
-    report: Report
-    sketch: Sketch
-    dag_instructions: int
+Plan = list[tuple[int, str, int, int]]
+
+
+class Dag:
+    """The math: a list of steps that produce numbers from the starting values."""
+
+    def __init__(self, starting_values: Iterable[int], recipe: list[tuple[int, str, int, int]] | None = None) -> None:
+        self.starting_values = tuple(starting_values)
+        self.recipe: list[tuple[int, str, int, int]] = list(recipe or [])
+        self._values: set[int] = set(self.starting_values)
+        for value, _op, _left, _right in self.recipe:
+            self._values.add(value)
+
+    @property
+    def values(self) -> set[int]:
+        return set(self._values)
+
+    def __contains__(self, value: int) -> bool:
+        return value in self._values
+
+    def apply_plan(self, plan: Plan, limit: int) -> None:
+        for value, op, left, right in plan:
+            if value in self._values:
+                continue
+            result = compute(op, left, right, limit)
+            if result is None or result != value:
+                raise ValueError(f"illegal step {value} = {left} {op} {right}")
+            self.recipe.append((value, op, left, right))
+            self._values.add(value)
+
+
+@dataclass
+class Sketch:
+    """A short description of how a puzzle should be searched. Used by route.py."""
+    route: str = "loose"
+    depth: int = 6
+    keep: int = 40
